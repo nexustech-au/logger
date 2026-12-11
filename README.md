@@ -1,294 +1,249 @@
-# logger
+# @nexustech/logger
 
-A simple logger tool to send messages to the console at set levels
+A structured logger for Node, Bun, browsers and Cloudflare Workers.
 
-## Usage
+- **Levels that make sense**: `panic`, `error`, `warn`, `info` (and `log`), `debug`, `trace`.
+- **Context on every entry**: a correlation ID, the user, the request path, or anything else, carried by the logger and its children.
+- **Redaction built in**: email addresses, phone numbers, card numbers, private keys, tokens and passwords are masked before anything is written.
+- **Output for people or machines**: readable lines in development, one line of JSON per entry in production, with Google Cloud's severity names when you need them.
+- **Swappable output**: send entries to the console, to memory in tests, or anywhere else.
+- **No dependencies**, and nothing that needs Node: it uses only standard web APIs.
 
-The `logger` function can be imported in to any and every file where logging is required just by using a simple import;
+## Install
 
-```ts
-import { logger } from "@nexustech/logger";
+```sh
+bun add @nexustech/logger
+# or
+npm install @nexustech/logger
 ```
 
-It is then as easy as calling the various log levels in your code to output consistently labelled and timestamped log
-messages to the console. The timestamps are trimmed to only the microtime, and do not show the date, to prevent the
-timestamp from taking up too much screen space.
+Version 2 is ESM only, and needs Node 20 or later.
 
-The arguments passed to the logger are infinite, and separated by commas (`,`).
+## Use
 
 ```ts
-const a = 1;
-const b = "foo";
+import { createLogger } from "@nexustech/logger";
 
+const logger = createLogger("billing");
+
+logger.info("Invoice sent", { invoiceId: "INV-1042", to: "dana@example.com" });
+// [INFO ] 08:05:14.123 [billing] Invoice sent { invoiceId: "INV-1042", to: "d**a@example.com" }
+```
+
+Each method takes a message and any number of values. One value is logged as it is; several are logged as an array. An `Error` can stand in for the message:
+
+```ts
 try {
-  myFunction(a, b);
+  await sendInvoice(invoice);
 } catch (error) {
-  logger.error("An error occured", error.message, "using", a, b);
-}
-
-// [ERROR] 23:19:51.450: An error occured myFunction is not defined using 1 foo
-```
-
-Variables can also be wrapped in to an object so that output will be labelled and coloured using the Node `inspect` utility
-
-> NB: `inspect` is not used when `logger` is running in a browser, and when in server mode color output is `false`
-
-```ts
-logger.error("An error occured", error.message, { a, b });
-
-// [ERROR] 23:19:51.452: An error occured myFunction is not defined { a: 1, b: 'foo' }
-// NB: the `1` would be yellow, and the `'foo'` would be green indicating a Number and a String
-```
-
-### Logger Class
-
-The Logger can be implemented as a `class` that has more options available, such as setting a `correlation`
-value to maintain a unique identity across microservices. The class can also have a custom expander injected
-(at construction), as well as logging in a standard object style using the `serverMode` flag or setting.
-
-```ts
-import { Logger, ServerMode } from "@nexustech/logger";
-
-const logger = new Logger({ serverMode: ServerMode.STD });
-
-logger.setCorrelation("123456")
-
-{
-  level: 1,
-  severity: 'error',
-  datetime: '2023-08-25T01:07:22.170Z',
-  timestamp: 1692925642170,
-  correlation: { id: '123456' },
-  message: [
-    'An error occured',
-    'myFunction is not defined',
-    { a: 1, b: 'foo' }
-  ]
+  logger.error(error, { invoiceId: invoice.id });
 }
 ```
 
-#### Class Constructor
+The methods are bound, so you can pass them around: `promise.catch(logger.error)` works.
 
-The constructor paramaters are an initialization object that support the following options;
+## Levels
+
+| Level   | Number | For                                   |
+| ------- | ------ | ------------------------------------- |
+| `PANIC` | 0      | The system can't continue             |
+| `ERROR` | 1      | Something failed                      |
+| `WARN`  | 2      | Something is wrong but work carries on |
+| `INFO`  | 3      | Normal operation worth recording      |
+| `DEBUG` | 4      | Detail for debugging                  |
+| `TRACE` | 5      | Step-by-step detail                   |
+
+A logger writes its level and everything more severe. The default is `INFO`, or the `LOG_LEVEL` environment variable where there is one.
 
 ```ts
-{
-  correlation?: string;     // can be modified using .setCorrelation
-  serverMode?: ServerMode;  // can be modified using .serverMode(ServerMode.AWS|GCP|STD|OFF)
-  serverCall?: Function     // can be set at construction time only. Will receive the structured object as an argument.
-  expandedMode?: boolean;   // can be modified using .expandedMode(true|false)
-  logLimit?: number;        // can be modified using .setLimit(1-5, or LogLevel)
-  expander?: LogExpander;   // can be set at construction time only.
+import { createLogger, LogLevel } from "@nexustech/logger";
+
+const logger = createLogger("billing", undefined, { level: "debug" });
+logger.setLevel(LogLevel.TRACE);
+
+if (logger.isEnabled(LogLevel.DEBUG)) {
+  logger.debug("Ledger", buildExpensiveSummary());
 }
 ```
 
-#### Serialized Errors
+Calls below the level return straight away, without touching their arguments.
 
-If a call is made to the `error` factory with an `Error` type object passed as an argument, the `serialize-error`
-handler is invoked to return a JSON representation of the `Error`. For details on the handler, see the README at
-[serialize-error](https://github.com/sindresorhus/serialize-error) on Github.
+## Context
+
+Give a logger context and it goes on every entry. `child()` makes a logger with the parent's context plus more, which suits one logger per request:
 
 ```ts
-import { Logger } from "@nexustech/logger";
+const logger = createLogger("api", { region: "syd" });
 
-const logger = new Logger({ correlation: "123456", serverMode: "STD" });
-
-{
-  level: 1,
-  severity: 'error',
-  datetime: '2023-08-25T13:09:06.863Z',
-  timestamp: 1692968946863,
-  correlation: { id: '123456' },
-  message: [
-    {
-      name: 'ReferenceError',
-      message: 'myFunction is not defined',
-      stack: 'ReferenceError: myFunction is not defined\n' +
-        '    at file:///.../logger/.readme.mjs:33:3\n' +
-        '    at ModuleJob.run (node:internal/modules/esm/module_job:194:25)'
-    }
-  ]
-}
-```
-
-##### Log Expander
-
-The log expander is the data serializer (not the log serializer) and can be any valid array function that follows
-the expected standard for `Array.map` function constraints, e.g.
-
-```js
-const expander = (value, index?, array?) => {
-  if (value && (typeof value == "object" || Array.isArray(value))) {
-    return JSON.stringify(value, null, 2);
-  }
-  return value;
+export default {
+  async fetch(request: Request) {
+    const log = logger.child({
+      correlationId: request.headers.get("x-correlation-id") ?? crypto.randomUUID(),
+      path: new URL(request.url).pathname,
+    });
+    log.info("Request received");
+    // ...
+  },
 };
 ```
 
-If the expander is replaced, the `expanded` and `server` flags may no longer be injected, thus `expandedMode` and
-`serverMode` are potentially moot on custom expanders, and therefore assumed to be always on (`true`).
+The named fields are `correlationId`, `sub` (the user), `act` (an agent acting for the user) and `path`, but any field is allowed. Context is redacted like everything else. A child starts with its parent's settings; changing a child's level or output doesn't affect the parent.
 
-the default expander will expand any JSON strings to JSON and should be adequate for most data serialization tasks.
-If you are logging a JSON string and specifically need to inspect the string, disable the expander using
+## Output
 
-```ts
-logger.expandedMode(false);
-```
+Choose a format with `format`, or with the `LOG_FORMAT` environment variable:
 
-## Log Levels
-
-Available log levels are
+| Format     | Writes                                                                   | For                                                |
+| ---------- | ------------------------------------------------------------------------ | -------------------------------------------------- |
+| `"pretty"` | `[INFO ] 08:05:14.123 [api] (correlation-id) message`, then the data     | Development, browsers                              |
+| `"json"`   | One line of JSON, with context fields at the top level                   | Cloudflare Workers Logs, CloudWatch, Datadog, Loki |
+| `"gcp"`    | One line of JSON with `severity` and `serviceContext`, as Google expects | Google Cloud Logging and Error Reporting           |
 
 ```ts
-["log", "error", "warn", "info", "debug", "trace"];
+const logger = createLogger("api", undefined, { format: "json", level: env.LOG_LEVEL });
+logger.info("Payment captured", { amount: 4200 });
+// {"level":"INFO","timestamp":"2026-12-11T08:05:14.123Z","service":"api","message":"Payment captured","data":{"amount":4200}}
 ```
 
-The output level can be set using the `setLevel` function. This supports either a Number (`1-5`), or a `LogLevel`.
-It also has a second `boolean` argument to control output of the "success" message. Setting this `false` will turn
-the message off, otherwise it is `true` by default.
-
-> NB: Log level cannot be set lower than `1`; All `log` and `error` messages will always be output by the logger.
+A formatter is a function from an entry to the arguments to write, so you can write your own:
 
 ```ts
-// log all messages INFO and below (LOG, ERROR, and WARN)
-logger.setLevel(LogLevel.INFO, false);
+import type { LogFormatter } from "@nexustech/logger";
 
-// no output
-
-// log all messages
-logger.setLevel(5);
-
-// [  LOG] 01:26:50.301: logger: set to trace (5)
+const short: LogFormatter = (entry) => [`${entry.levelName} ${entry.message}`];
+logger.setFormat(short);
 ```
 
-By default, log output is limited at INFO (3) unless the environment variable `LOG_LEVEL` is defined, or the `setLevel`
-function is called at run-time.
+### Writers
 
-To set the log level for a single run, prefix the launch command with the desired log level
+A writer decides where the output goes. Pretty output uses `consoleWriter`, which picks `console.error`, `warn`, `info` or `debug` by level, so browser devtools can filter it. The JSON formats use `flatWriter`, which sends everything to `console.log`, because the level is in the JSON and platforms read it from there.
 
-```
-LOG_LEVEL=trace node my-script.js
-```
-
-### Environment Variables
-
-`LOG_LEVEL` can be set to any of the valid log levels. Case is not important.
-
-`LOG_EXPANDED` can be set to `true` or `false`
-
-`LOG_MODE` can be set to `AWS`, `GCP`, or `STD` to default the `Logger` class to server mode when constructed, using specific
-output formats that appear in cloud logging services, or to `STDOUT` (via `console`) when set to `STD`
-
-`LOG_DEPTH` can be set to expand objects to a set depth. The default setting is 6 levels deep in expanded objects.
-
-### Replacement for `console`
-
-All logging events are called with the same factory functions defined in `console`. If the terminal where the `logger` is
-sending output to does not support the relevant factory, the output is redirected to the `log` factory.
-
-It should be possible to search and replace `/console(\.[a-z]{3,5})/` with `logger$1` across your project to implement
-`logger` everywhere there exists a `console.<level>` command, however this may need a global definition for `logger`, or
-an import in every file, depending on your project.
-
-_NB:_ Logger does not support the `table` and `dir` console functions
+Writers also receive the entry itself, so you can send it anywhere:
 
 ```ts
-console.log("🚀 Launch message in the code");
-console.debug("myFunction called");
-console.trace({ a, b });
-
-// Search & Replace...
-
-logger.log("🚀 Launch message in the code");
-logger.debug("myFunction called");
-logger.trace({ a, b });
+const logger = createLogger("api", undefined, {
+  format: "json",
+  writer: (level, [line], entry) => {
+    console.log(line);
+    if (level <= LogLevel.ERROR) ctx.waitUntil(alerts.send(entry));
+  },
+});
 ```
 
-## Installation
+### Request events
 
-To use as a package in your project,
-
-```bash
-npm i @nexustech/logger
-```
-
-then in your project
+`event()` records a request and its outcome in one entry. The level follows the outcome: `INFO`, `WARN` for a 4xx status, `ERROR` for a 5xx status or an error.
 
 ```ts
-import { logger } from "@nexustech/logger";
+log.event({ method: "POST", path: "/api/call", status: 200, duration: 42, headers: request.headers });
 ```
 
-in the files that would output logs.
+## Redaction
 
-It is often expected that a Logger Service (class) is passed as a dependency to child classes from a parent, such that those
-classes inherit things like the correlation from the logger instance
+Everything is redacted before it's written: the message, the context and the data. The original values are never changed.
 
-#### Example: AWS Lambda function
+**Sensitive keys.** A value is masked whatever it contains when its key looks sensitive: `password`, `secret`, `token`, `apiKey`, `authorization`, `cookie`, `email`, `phone`, `cardNumber`, `cvv`, `dob`, `passport`, `licence`, `tfn` and others (see `DEFAULT_REDACT_KEYS`). Longer names match anywhere in a key, so `password` catches `passwordHash`. Short names, and `token`, only match a whole word, so `pan` catches `card_pan` but not `company`, and `token` catches `accessToken` but not `input_tokens`.
 
-_handler_
+**Patterns in text.** Every string is scanned, whatever its key:
+
+| Found                     | Becomes                                       |
+| ------------------------- | --------------------------------------------- |
+| `dana@example.com`        | `d**a@example.com`                            |
+| `+61 412 345 678`         | `+61 4** *** 678`                             |
+| `0412 345 678`            | `04** *** 678`                                |
+| `4111 1111 1111 1111`     | `411111******1111` (only if it passes Luhn)   |
+| A PEM private key         | Its header and footer, with `[REDACTED]` between |
+| A JWT                     | Its header and redacted payload, signature replaced with `[SIGNATURE]` |
+
+Dates, times, UUIDs, amounts and order numbers are left alone.
+
+**Masking.** Values under sensitive keys are masked by length, keeping just enough to tell them apart: up to 4 characters are hidden completely, up to 15 keep the first and last character, and longer values keep the first 6 and last 4. A `Basic` credential is hidden completely.
+
+**Limits.** Objects nested deeper than 8 levels are cut short, circular references are marked `[Circular]`, objects over about 16 KB are skipped, and strings over 8,192 characters are truncated. All of these can be changed:
 
 ```ts
-import { Logger } from "@nexustech/logger";
-
-const logger = new Logger({ serverMode: "AWS" });
-
-export default handler = async function (event: APIGatewayProxyEvent) {
-  const correlation = getCorrelation(event); // possibly passed from previous microservice
-  logger.setCorrelation(correlation);
-  logger.debug("myHandler invoked", { event });
-  // event checks...
-
-  const payload = event.body;
-  // payload checks
-
-  const controller = new MyController(logger);
-  return controller.myFunction(payload);
-};
+const logger = createLogger("api", undefined, {
+  redact: { keys: ["abn", "bsb"], maxDepth: 6, maxBytes: 65_536 },
+});
 ```
 
-_controller_
+Pass `redact: false` to turn redaction off, but only where nothing sensitive can reach the log.
+
+The redaction functions work on their own too:
 
 ```ts
-export class MyController {
-  constructor(private logger = console) {
-    // ...
-  }
+import { redact, redactString, sanitizeHeaders } from "@nexustech/logger";
 
-  myFunction(payload: MyControllerPayload) {
-    this.logger.debug("MyController:myFunction invoked", { payload });
-    // ...
-  }
-}
+redact({ user: { email: "dana@example.com" }, password: "hunter22" });
+// { user: { email: "d**a@example.com" }, password: "h******2" }
+
+redactString("Call 0412 345 678");
+// "Call 04** *** 678"
+
+sanitizeHeaders(request.headers);
+// { authorization: "Bearer abcdef******wxyz", "content-type": "application/json" }
 ```
 
-In this configuration the Logger service can be passed down the chain and will maintain the correlation value, as well as
-allow for missing a missing dependency injection by replacing the logger with the standard console. (YMMV).
+## Testing
 
-More advance dependency injection patterns can be achieved with other modules that are specifically designed for the job.
+`memoryWriter()` keeps entries in memory so tests can check them:
 
-## Modification
+```ts
+import { createLogger, LogLevel, memoryWriter } from "@nexustech/logger";
 
-Clone the repo and use `npm` or `yarn` to pull dependencies.
+const memory = memoryWriter();
+const logger = createLogger("test", undefined, { level: "trace", writer: memory.write });
 
-```bash
-npm install
+logger.warn("Low balance", { balance: 3 });
+
+expect(memory.at(LogLevel.WARN)[0]?.data).toEqual({ balance: 3 });
+memory.clear();
 ```
 
-## Build
+## Upgrading from version 1
 
-Packaging for end-use is normally handled with the project the `logger` is shipped with. Locally building for testing
-is done with `tsc`, with all files compiled to JS as separate files.
+Version 2 is a rewrite. The ideas are the same (levels, correlation, structured output), but the API is different:
 
-```bash
-npm run build
+| Version 1                                    | Version 2                                                            |
+| -------------------------------------------- | -------------------------------------------------------------------- |
+| `import { logger }` (a ready-made logger)    | `const logger = createLogger("my-service")`                          |
+| `new Logger({ ... })`                        | `createLogger(service, context, config)`                             |
+| `log` always wrote, whatever the level       | `log` is the same as `info`. Use `panic` for what must always show   |
+| `setLevel(level, false)` to skip the notice  | `setLevel(level)`; it never writes anything                          |
+| `setCorrelation("123")`                      | `logger.child({ correlationId: "123" })`                             |
+| `serverMode: ServerMode.STD` or `AWS`        | `format: "json"`                                                     |
+| `serverMode: ServerMode.GCP`                 | `format: "gcp"`                                                      |
+| `LOG_MODE` environment variable              | `LOG_FORMAT`: `pretty`, `json` or `gcp`                              |
+| `serverCall` callback                        | `writer`                                                             |
+| `expander`, `expandedMode`, `LOG_EXPANDED`   | Removed. JSON strings are logged as they are                         |
+| `browserMode`, `consoleSupport`              | Removed. It works the same everywhere                                |
+| `logSpy` and Jest                            | `memoryWriter()`, with any test runner                               |
+| Errors serialised only at `error` level      | Errors are serialised at every level, with `cause` and extra fields  |
+| CommonJS and ESM                             | ESM only (Node 20.19+ and 22.12+ can still `require` it)             |
+
+Version 2 also redacts everything by default, which version 1 didn't do at all. Check your logs for values you rely on seeing in full.
+
+## Development
+
+This package is developed with [Bun](https://bun.sh).
+
+```sh
+bun install
+bun run check   # Biome and TypeScript
+bun test        # with coverage
+bun run build   # dist/
+bun run bench   # timings
 ```
 
-### Example Output
+### Releasing
 
-The output shown in this README can be generated with
+Releases are published from GitHub Actions with npm trusted publishing, so no npm token is stored anywhere.
 
-```bash
-node .readme.mjs
-```
+1. Update `version` in `package.json` and merge to `main`.
+2. Publish a GitHub release tagged `v` plus the version, for example `v2.0.0`.
+3. The publish workflow checks, builds and tests the package, then stages it on npm.
+4. A maintainer approves the staged version on npmjs.com with 2FA, and it goes live.
 
-from the project root once installed and built.
+## Licence
+
+Apache 2.0. See [LICENSE](LICENSE).
