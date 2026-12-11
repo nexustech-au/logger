@@ -51,7 +51,11 @@ export interface RequestEvent {
   error?: unknown;
 }
 
-type LogMethod = (message: string | Error, ...data: unknown[]) => void;
+/**
+ * A level method. The message is normally a string; an `Error` supplies its
+ * own message, and any other value is logged as data with an empty message.
+ */
+type LogMethod = (message?: unknown, ...data: unknown[]) => void;
 
 /** `process.env`, where there is one. Workers and browsers have none. */
 function environment(name: string): string | undefined {
@@ -90,11 +94,16 @@ export class Logger {
   #context: LogContext | undefined;
   #redactedContext: LogContext | undefined;
 
-  constructor(service: string, context?: LogContext, config?: LoggerConfig) {
-    if (typeof service !== "string" || !service.trim()) {
-      throw new TypeError("A logger needs a service name");
+  /**
+   * @param service The service name on every entry. Defaults to the
+   *   SERVICE_NAME environment variable, or "app".
+   */
+  constructor(service?: string, context?: LogContext, config?: LoggerConfig) {
+    const name = service ?? environment("SERVICE_NAME") ?? "app";
+    if (typeof name !== "string" || !name.trim()) {
+      throw new TypeError("A logger's service name must be a non-empty string");
     }
-    this.service = service.trim();
+    this.service = name.trim();
     this.#settings = resolve(config);
     this.#setContext(context);
   }
@@ -111,17 +120,22 @@ export class Logger {
         : this.#context;
   }
 
-  #write(level: LogLevel, message: string | Error, data: unknown[]): void {
-    if (level > this.#settings.level) return;
+  #write(level: LogLevel, message: unknown, data: unknown[], always = false): void {
+    if (level > this.#settings.level && !always) return;
     try {
       const { redactor, formatter, writer } = this.#settings;
       let text: string;
       let items = data;
-      if (message instanceof Error) {
+      if (typeof message === "string") {
+        text = message;
+      } else if (message instanceof Error) {
         text = message.message;
         items = [message, ...data];
       } else {
-        text = typeof message === "string" ? message : String(message);
+        // logger.info({ a: 1 }) keeps the object as data rather than
+        // logging "[object Object]".
+        text = "";
+        items = message === undefined && data.length === 0 ? data : [message, ...data];
       }
       const value = items.length === 0 ? undefined : items.length === 1 ? items[0] : items;
       const entry: LogEntry = {
@@ -152,8 +166,11 @@ export class Logger {
   readonly warn: LogMethod = (message, ...data) => this.#write(LogLevel.WARN, message, data);
   /** Normal operation worth recording. */
   readonly info: LogMethod = (message, ...data) => this.#write(LogLevel.INFO, message, data);
-  /** The same as {@link info}, so the logger can stand in for `console`. */
-  readonly log: LogMethod = (message, ...data) => this.#write(LogLevel.INFO, message, data);
+  /**
+   * Like `console.log`: written as INFO, but whatever the level, so output you
+   * always want to see doesn't disappear when the level is turned down.
+   */
+  readonly log: LogMethod = (message, ...data) => this.#write(LogLevel.INFO, message, data, true);
   /** Detail for debugging. */
   readonly debug: LogMethod = (message, ...data) => this.#write(LogLevel.DEBUG, message, data);
   /** Step-by-step detail. */
@@ -199,10 +216,25 @@ export class Logger {
     return this.#settings.level;
   }
 
-  /** Change the level. Accepts a level, its name or its number. Invalid values are ignored. */
-  setLevel(level: LogLevel | string): void {
+  /**
+   * Change the level. Accepts a level, its name or its number, and returns the
+   * level now in force. Invalid values are ignored. The second argument is
+   * accepted for version 1 callers and has no effect.
+   */
+  setLevel(level: LogLevel | string | number, _announce?: boolean): LogLevel {
     const parsed = parseLevel(level);
     if (parsed !== undefined) this.#settings.level = parsed;
+    return this.#settings.level;
+  }
+
+  /**
+   * Add to this logger's context in place. A string sets the correlation ID.
+   * Kept for version 1 callers; {@link child} is usually better, because it
+   * leaves the original logger unchanged.
+   */
+  setCorrelation(values: string | LogContext): void {
+    const extra = typeof values === "string" ? { correlationId: values } : values;
+    this.#setContext({ ...this.#context, ...extra });
   }
 
   /** Whether a level would be written. Use it to skip building expensive data. */
@@ -230,7 +262,11 @@ export class Logger {
  * const logger = createLogger("api", undefined, { format: "json", level: env.LOG_LEVEL });
  * const log = logger.child({ correlationId: crypto.randomUUID(), path: url.pathname });
  */
-export function createLogger(service: string, context?: LogContext, config?: LoggerConfig): Logger {
+export function createLogger(
+  service?: string,
+  context?: LogContext,
+  config?: LoggerConfig,
+): Logger {
   return new Logger(service, context, config);
 }
 
@@ -246,3 +282,14 @@ export function generateCorrelationId(): string {
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+/**
+ * A ready-made logger, for code that doesn't need its own. Its service name is
+ * the SERVICE_NAME environment variable, or "app"; its level and format come
+ * from LOG_LEVEL and LOG_FORMAT.
+ *
+ * @example
+ * import { logger } from "@nexustech/logger";
+ * logger.info("Started");
+ */
+export const logger: Logger = new Logger();

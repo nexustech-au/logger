@@ -30,7 +30,15 @@ logger.info("Invoice sent", { invoiceId: "INV-1042", to: "dana@example.com" });
 // [INFO ] 08:05:14.123 [billing] Invoice sent { invoiceId: "INV-1042", to: "d**a@example.com" }
 ```
 
-Each method takes a message and any number of values. One value is logged as it is; several are logged as an array. An `Error` can stand in for the message:
+Or use the ready-made logger, whose service name comes from the `SERVICE_NAME` environment variable, or is `app`:
+
+```ts
+import { logger } from "@nexustech/logger";
+
+logger.info("Started");
+```
+
+Each method takes a message and any number of values. One value is logged as it is; several are logged as an array. If the first argument isn't a string, it's logged as data with an empty message. An `Error` can stand in for the message:
 
 ```ts
 try {
@@ -54,6 +62,8 @@ The methods are bound, so you can pass them around: `promise.catch(logger.error)
 | `TRACE` | 5      | Step-by-step detail                    |
 
 A logger writes its level and everything more severe. The default is `INFO`, or the `LOG_LEVEL` environment variable where there is one.
+
+`log` is the exception. Like `console.log`, it's always written (as `INFO`), whatever the level.
 
 ```ts
 import { createLogger, LogLevel } from "@nexustech/logger";
@@ -208,26 +218,26 @@ memory.clear();
 
 ## Upgrading from version 1
 
-Version 2 is a rewrite. The ideas are the same (levels, correlation, structured output), but the API is different:
+Code that _uses_ a logger works unchanged: `import { logger }`, the level methods with any arguments, `log` writing whatever the level, `setLevel` with a name, a number or the old second argument, `getLevel`, and `setCorrelation`. Each entry now names its service and puts extra arguments in `data`, so the output looks different.
 
-| Version 1                                   | Version 2                                                           |
-| ------------------------------------------- | ------------------------------------------------------------------- |
-| `import { logger }` (a ready-made logger)   | `const logger = createLogger("my-service")`                         |
-| `new Logger({ ... })`                       | `createLogger(service, context, config)`                            |
-| `log` always wrote, whatever the level      | `log` is the same as `info`. Use `panic` for what must always show  |
-| `setLevel(level, false)` to skip the notice | `setLevel(level)`; it never writes anything                         |
-| `setCorrelation("123")`                     | `logger.child({ correlationId: "123" })`                            |
-| `serverMode: ServerMode.STD` or `AWS`       | `format: "json"`                                                    |
-| `serverMode: ServerMode.GCP`                | `format: "gcp"`                                                     |
-| `LOG_MODE` environment variable             | `LOG_FORMAT`: `pretty`, `json` or `gcp`                             |
-| `serverCall` callback                       | `writer`                                                            |
-| `expander`, `expandedMode`, `LOG_EXPANDED`  | Removed. JSON strings are logged as they are                        |
-| `browserMode`, `consoleSupport`             | Removed. It works the same everywhere                               |
-| `logSpy` and Jest                           | `memoryWriter()`, with any test runner                              |
-| Errors serialised only at `error` level     | Errors are serialised at every level, with `cause` and extra fields |
-| CommonJS and ESM                            | ESM only (Node 20.19+ and 22.12+ can still `require` it)            |
+Code that _sets up_ a logger needs changing:
 
-Version 2 also redacts everything by default, which version 1 didn't do at all. Check your logs for values you rely on seeing in full.
+| Version 1                                  | Version 2                                                      |
+| ------------------------------------------ | -------------------------------------------------------------- |
+| `new Logger({ correlation, ... })`         | `createLogger(service, { correlationId }, config)`             |
+| `serverMode: ServerMode.STD` or `AWS`      | `format: "json"`                                               |
+| `serverMode: ServerMode.GCP`               | `format: "gcp"`                                                |
+| `LOG_MODE` environment variable            | `LOG_FORMAT`: `pretty`, `json` or `gcp`                        |
+| `serverCall` callback                      | `writer`                                                       |
+| `logLimit`                                 | `level`                                                        |
+| `expander`, `expandedMode`, `LOG_EXPANDED` | Removed. JSON strings are logged as they are                   |
+| `browserMode`, `consoleSupport`            | Removed. It works the same everywhere                          |
+| `NODE_ENV=test` turned on `trace`          | Set `LOG_LEVEL=trace`                                          |
+| `logSpy` and Jest                          | `memoryWriter()`, with any test runner                         |
+| `LogLevel` values were strings (`"error"`) | `LogLevel` values are numbers; the names still work everywhere |
+| CommonJS and ESM                           | ESM only (Node 20.19+ and 22.12+ can still `require` it)       |
+
+Errors are now serialised at every level, not just `error`, with their `cause` and extra fields. Version 2 also redacts everything by default, which version 1 didn't do at all. Check your logs for values you rely on seeing in full.
 
 ## Development
 

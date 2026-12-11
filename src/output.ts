@@ -43,7 +43,8 @@ export type LogWriter = (level: LogLevel, args: unknown[], entry: LogEntry) => v
 export const formatPretty: LogFormatter = (entry) => {
   const time = entry.timestamp.slice(11, 23);
   const id = entry.context?.correlationId ? ` (${entry.context.correlationId})` : "";
-  const prefix = `[${entry.levelName.padEnd(5)}] ${time} [${entry.service}]${id} ${entry.message}`;
+  const message = entry.message ? ` ${entry.message}` : "";
+  const prefix = `[${entry.levelName.padEnd(5)}] ${time} [${entry.service}]${id}${message}`;
   return entry.data === undefined ? [prefix] : [prefix, entry.data];
 };
 

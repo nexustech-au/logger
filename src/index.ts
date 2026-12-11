@@ -4,6 +4,7 @@ export {
   generateCorrelationId,
   Logger,
   type LoggerConfig,
+  logger,
   type RequestEvent,
 } from "./logger";
 export {

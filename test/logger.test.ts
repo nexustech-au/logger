@@ -49,7 +49,13 @@ describe("levels", () => {
     logger.log("l");
     logger.debug("d");
     logger.trace("t");
-    expect(memory.entries.map((e) => e.levelName)).toEqual(["PANIC", "ERROR", "WARN"]);
+    // log is written whatever the level, like console.log.
+    expect(memory.entries.map((e) => [e.levelName, e.message])).toEqual([
+      ["PANIC", "p"],
+      ["ERROR", "e"],
+      ["WARN", "w"],
+      ["INFO", "l"],
+    ]);
   });
 
   test("writes everything at TRACE, with log as INFO", () => {
@@ -268,7 +274,17 @@ describe("methods", () => {
     error.mockRestore();
   });
 
-  test("a service name is required", () => {
+  test("the service name defaults to SERVICE_NAME, then app, and can't be blank", () => {
+    const saved = process.env.SERVICE_NAME;
+    try {
+      delete process.env.SERVICE_NAME;
+      expect(createLogger().service).toBe("app");
+      process.env.SERVICE_NAME = "billing";
+      expect(new Logger().service).toBe("billing");
+    } finally {
+      if (saved === undefined) delete process.env.SERVICE_NAME;
+      else process.env.SERVICE_NAME = saved;
+    }
     expect(() => createLogger("  ")).toThrow(TypeError);
   });
 
@@ -288,6 +304,10 @@ describe("formatters", () => {
     expect(
       formatPretty(entry({ context: { correlationId: "c-1" }, data: { invoiceId: "INV-1" } })),
     ).toEqual(["[INFO ] 08:05:14.123 [billing] (c-1) Invoice sent", { invoiceId: "INV-1" }]);
+    expect(formatPretty(entry({ message: "", data: { a: 1 } }))).toEqual([
+      "[INFO ] 08:05:14.123 [billing]",
+      { a: 1 },
+    ]);
   });
 
   test("json writes one line with context at the top level", () => {
