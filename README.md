@@ -44,14 +44,14 @@ The methods are bound, so you can pass them around: `promise.catch(logger.error)
 
 ## Levels
 
-| Level   | Number | For                                   |
-| ------- | ------ | ------------------------------------- |
-| `PANIC` | 0      | The system can't continue             |
-| `ERROR` | 1      | Something failed                      |
+| Level   | Number | For                                    |
+| ------- | ------ | -------------------------------------- |
+| `PANIC` | 0      | The system can't continue              |
+| `ERROR` | 1      | Something failed                       |
 | `WARN`  | 2      | Something is wrong but work carries on |
-| `INFO`  | 3      | Normal operation worth recording      |
-| `DEBUG` | 4      | Detail for debugging                  |
-| `TRACE` | 5      | Step-by-step detail                   |
+| `INFO`  | 3      | Normal operation worth recording       |
+| `DEBUG` | 4      | Detail for debugging                   |
+| `TRACE` | 5      | Step-by-step detail                    |
 
 A logger writes its level and everything more severe. The default is `INFO`, or the `LOG_LEVEL` environment variable where there is one.
 
@@ -135,7 +135,13 @@ const logger = createLogger("api", undefined, {
 `event()` records a request and its outcome in one entry. The level follows the outcome: `INFO`, `WARN` for a 4xx status, `ERROR` for a 5xx status or an error.
 
 ```ts
-log.event({ method: "POST", path: "/api/call", status: 200, duration: 42, headers: request.headers });
+log.event({
+  method: "POST",
+  path: "/api/call",
+  status: 200,
+  duration: 42,
+  headers: request.headers,
+});
 ```
 
 ## Redaction
@@ -146,14 +152,14 @@ Everything is redacted before it's written: the message, the context and the dat
 
 **Patterns in text.** Every string is scanned, whatever its key:
 
-| Found                     | Becomes                                       |
-| ------------------------- | --------------------------------------------- |
-| `dana@example.com`        | `d**a@example.com`                            |
-| `+61 412 345 678`         | `+61 4** *** 678`                             |
-| `0412 345 678`            | `04** *** 678`                                |
-| `4111 1111 1111 1111`     | `411111******1111` (only if it passes Luhn)   |
-| A PEM private key         | Its header and footer, with `[REDACTED]` between |
-| A JWT                     | Its header and redacted payload, signature replaced with `[SIGNATURE]` |
+| Found                 | Becomes                                                                |
+| --------------------- | ---------------------------------------------------------------------- |
+| `dana@example.com`    | `d**a@example.com`                                                     |
+| `+61 412 345 678`     | `+61 4** *** 678`                                                      |
+| `0412 345 678`        | `04** *** 678`                                                         |
+| `4111 1111 1111 1111` | `411111******1111` (only if it passes Luhn)                            |
+| A PEM private key     | Its header and footer, with `[REDACTED]` between                       |
+| A JWT                 | Its header and redacted payload, signature replaced with `[SIGNATURE]` |
 
 Dates, times, UUIDs, amounts and order numbers are left alone.
 
@@ -204,22 +210,22 @@ memory.clear();
 
 Version 2 is a rewrite. The ideas are the same (levels, correlation, structured output), but the API is different:
 
-| Version 1                                    | Version 2                                                            |
-| -------------------------------------------- | -------------------------------------------------------------------- |
-| `import { logger }` (a ready-made logger)    | `const logger = createLogger("my-service")`                          |
-| `new Logger({ ... })`                        | `createLogger(service, context, config)`                             |
-| `log` always wrote, whatever the level       | `log` is the same as `info`. Use `panic` for what must always show   |
-| `setLevel(level, false)` to skip the notice  | `setLevel(level)`; it never writes anything                          |
-| `setCorrelation("123")`                      | `logger.child({ correlationId: "123" })`                             |
-| `serverMode: ServerMode.STD` or `AWS`        | `format: "json"`                                                     |
-| `serverMode: ServerMode.GCP`                 | `format: "gcp"`                                                      |
-| `LOG_MODE` environment variable              | `LOG_FORMAT`: `pretty`, `json` or `gcp`                              |
-| `serverCall` callback                        | `writer`                                                             |
-| `expander`, `expandedMode`, `LOG_EXPANDED`   | Removed. JSON strings are logged as they are                         |
-| `browserMode`, `consoleSupport`              | Removed. It works the same everywhere                                |
-| `logSpy` and Jest                            | `memoryWriter()`, with any test runner                               |
-| Errors serialised only at `error` level      | Errors are serialised at every level, with `cause` and extra fields  |
-| CommonJS and ESM                             | ESM only (Node 20.19+ and 22.12+ can still `require` it)             |
+| Version 1                                   | Version 2                                                           |
+| ------------------------------------------- | ------------------------------------------------------------------- |
+| `import { logger }` (a ready-made logger)   | `const logger = createLogger("my-service")`                         |
+| `new Logger({ ... })`                       | `createLogger(service, context, config)`                            |
+| `log` always wrote, whatever the level      | `log` is the same as `info`. Use `panic` for what must always show  |
+| `setLevel(level, false)` to skip the notice | `setLevel(level)`; it never writes anything                         |
+| `setCorrelation("123")`                     | `logger.child({ correlationId: "123" })`                            |
+| `serverMode: ServerMode.STD` or `AWS`       | `format: "json"`                                                    |
+| `serverMode: ServerMode.GCP`                | `format: "gcp"`                                                     |
+| `LOG_MODE` environment variable             | `LOG_FORMAT`: `pretty`, `json` or `gcp`                             |
+| `serverCall` callback                       | `writer`                                                            |
+| `expander`, `expandedMode`, `LOG_EXPANDED`  | Removed. JSON strings are logged as they are                        |
+| `browserMode`, `consoleSupport`             | Removed. It works the same everywhere                               |
+| `logSpy` and Jest                           | `memoryWriter()`, with any test runner                              |
+| Errors serialised only at `error` level     | Errors are serialised at every level, with `cause` and extra fields |
+| CommonJS and ESM                            | ESM only (Node 20.19+ and 22.12+ can still `require` it)            |
 
 Version 2 also redacts everything by default, which version 1 didn't do at all. Check your logs for values you rely on seeing in full.
 
